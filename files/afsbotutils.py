@@ -131,7 +131,8 @@ def scheduler_is_gerrit(step):
 
 class Make(util.BuildFactory):
     def __init__(self, checking=None, debug=None, kmod=None, sysname=None,
-                 transarc=None, pam=None, with_=None, cf=None, make=None, test=False, test_verbose=False):
+                 transarc=None, pam=None, with_=None, cf=None, make=None, test=False, test_verbose=False,
+                 satool=None):
         util.BuildFactory.__init__(self)
         timeout = 3600
 
@@ -189,13 +190,35 @@ class Make(util.BuildFactory):
             for n,v in with_:
                 cf.append('--with-%s=%s' % (n,v))
 
+        if satool == "infer":
+            cf.append('--without-swig')
+
+        configcmd = ['./configure']
+
+        if satool == "scanbuild":
+            # prefix scan-build on the configure step since scan-build sets some compiler
+            # related environment variables
+            configcmd = ['scan-build', '-sarif', '-o', '../saout/tooloutput'] + configcmd
+
+        if satool is not None:
+            # Create directories to be used by static analysis tools
+            self.addStep(steps.RemoveDirectory(dir='saout', hideStepIf=True, haltOnFailure=False, flunkOnFailure=False))
+            self.addStep(steps.MakeDirectory(dir="saout", hideStepIf=True))
+            self.addStep(steps.MakeDirectory(dir="saout/tooloutput", hideStepIf=True))
         self.addStep(
             steps.Configure(
-                command=['./configure'] + cf,
+                command=configcmd + cf,
                 logfiles={'config.log': 'config.log'}))
 
         if make is None:
             make = ['make', '-j', '4', 'all']
+
+        # prefix make with static analysis tools that monitor the build
+        if satool == "scanbuild":
+            make = ['scan-build', '-sarif', '-o', '../saout/tooloutput' ] + make
+        if satool == "infer":
+            make = ['infer', '-o', '../saout/tooloutput', '--'] + make
+
         self.addStep(steps.Compile(command=make))
 
         if test:
@@ -204,6 +227,53 @@ class Make(util.BuildFactory):
                 self.addStep(VerboseRunTests())
             else:
                 self.addStep(RunTests())
+
+        if satool is not None:
+            # Perform static anlysis post compile processing
+            if satool == "cppcheck":
+                self.addStep(steps.ShellCommand(name="cppcheck",
+                        command=['cppcheck',
+                                 '--xml',
+                                 '--enable=all',
+                                 '--cppcheck-build-dir=../saout/tooloutput/builddir',
+                                 '--output-file=../saout/tooloutput/cppcheck.xml',
+                                 '.']))
+
+            # Retrieve baseline static analysis information
+            self.addStep(steps.FileDownload(mastersrc=util.Interpolate('~/sascan/' + satool + '/base-%(prop:branch)s.json'),
+                                            workerdest=util.Interpolate('../saout/base-%(prop:branch)s.json'),
+                                            haltOnFailure=False,
+                                            flunkOnFailure=False,
+                                            hideStepIf=True))
+            self.addStep(steps.FileDownload(mastersrc=util.Interpolate('~/sascan/' + satool + '/last-%(prop:branch)s.txt'),
+                                            workerdest=util.Interpolate('../saout/last-%(prop:branch)s.txt'),
+                                            haltOnFailure=False,
+                                            flunkOnFailure=False,
+                                            hideStepIf=True))
+
+            sa_postproc_logfiles = {
+                satool + ".json": "../saout/%s.json" % (satool, ),
+                satool + ".txt": "../saout/%s.txt" % (satool, )
+            }
+
+            if satool == "infer":
+                sa_postproc_logfiles["infer_report.txt"] = "../saout/infer_report.txt"
+
+            self.addStep(steps.ShellCommand(name='%s postprocess' % satool,
+                    command=['sa_postproc', 'summary', satool, '../saout'],
+                    logfiles=sa_postproc_logfiles))
+
+            # Store baseline static anlysis information if building master or
+            # stable branch
+
+            self.addStep(steps.FileUpload(workersrc=util.Interpolate('../saout/base-%(prop:branch)s.json'),
+                                          masterdest=util.Interpolate('~/sascan/' + satool + '/base-%(prop:branch)s.json'),
+                                          hideStepIf=True,
+                                          doStepIf=build_is_branch))
+            self.addStep(steps.FileUpload(workersrc=util.Interpolate('../saout/lastreport-%(prop:branch)s.txt'),
+                                          masterdest=util.Interpolate('~/sascan/' + satool + '/last-%(prop:branch)s.txt'),
+                                          hideStepIf=True,
+                                          doStepIf=build_is_branch))
 
 class VirtRunBuild(util.BuildFactory):
     def __init__(self, linux='rc', test=True):
