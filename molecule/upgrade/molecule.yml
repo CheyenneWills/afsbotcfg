@@ -45,6 +45,7 @@ provisioner:
           - ${MOLECULE_PROJECT_DIRECTORY}/files/settings.py
           - ${MOLECULE_PROJECT_DIRECTORY}/files/forcegerritbuild.py
           - ${MOLECULE_PROJECT_DIRECTORY}/files/email_templates.py
+          - ${MOLECULE_PROJECT_DIRECTORY}/files/watchedworker.py
           - ${MOLECULE_PROJECT_DIRECTORY}/files/passwords.ini
       openafs_buildbot_workers:
         buildbot_worker_admin: "tycobb@yoyodyne.com"

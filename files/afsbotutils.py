@@ -15,6 +15,7 @@ from buildbot.plugins import worker
 import settings
 import email_templates
 import forcegerritbuild
+import watchedworker
 
 #
 # Base setup
@@ -22,7 +23,7 @@ import forcegerritbuild
 
 BuildmasterConfig = c = {}
 
-c['protocols'] = {'pb': {'port': 9989}}
+c['protocols'] = {'pb': {'port': 9989, 'timeout': 300}}
 c['builders'] = []
 c['workers'] = []
 c['schedulers'] = []
@@ -75,7 +76,7 @@ def add_workers(passwordcfg):
     global WORKERNAMES
     WORKERNAMES = set(passwordcfg.options('workers'))
     for name, password in passwordcfg.items('workers'):
-        c['workers'].append(worker.Worker(name, password))
+        c['workers'].append(watchedworker.WatchedWorker(name, password))
 #
 # Class definitions
 #
